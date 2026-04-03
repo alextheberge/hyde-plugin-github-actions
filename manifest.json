@@ -1,0 +1,55 @@
+{
+  "name": "github-actions",
+  "version": "1.0.0",
+  "author": "HydeUI Team",
+  "entry_point": "main.lua",
+  "required_api": "1",
+  "enabled": true,
+  "permissions": [
+    "log",
+    "events",
+    "storage",
+    "ui",
+    "git",
+    {
+      "type": "http",
+      "scope": {
+        "domains": [
+          "api.github.com",
+          "github.com"
+        ]
+      }
+    },
+    {
+      "type": "fs_read",
+      "scope": {
+        "paths": [
+          ".github/workflows/**",
+          "*.yml"
+        ]
+      }
+    },
+    {
+      "type": "fs_write",
+      "scope": {
+        "paths": [
+          ".github/workflows/**"
+        ]
+      }
+    }
+  ],
+  "capabilities": [
+    "ci-cd",
+    "github",
+    "workflows"
+  ],
+  "resources": {
+    "memory_mb": 100,
+    "storage_mb": 50,
+    "timeout_ms": 30000,
+    "cpu_percent": 50
+  },
+  "id": "hyde.github-actions",
+  "description": "GitHub Actions CI/CD integration for automating Jekyll deployments, managing workflows, and monitoring build status",
+  "homepage": "https://github.com/alextheberge/hyde-plugin-github-actions"
+}
