@@ -11,32 +11,11 @@
     "storage",
     "ui",
     "git",
-    {
-      "type": "http",
-      "scope": {
-        "domains": [
-          "api.github.com",
-          "github.com"
-        ]
-      }
-    },
-    {
-      "type": "fs_read",
-      "scope": {
-        "paths": [
-          ".github/workflows/**",
-          "*.yml"
-        ]
-      }
-    },
-    {
-      "type": "fs_write",
-      "scope": {
-        "paths": [
-          ".github/workflows/**"
-        ]
-      }
-    }
+    "commands",
+    "site_fs",
+    "env",
+    "workflow_write",
+    {"type": "http", "scope": {"domains": ["api.github.com", "github.com"]}}
   ],
   "capabilities": [
     "ci-cd",
@@ -48,8 +27,5 @@
     "storage_mb": 50,
     "timeout_ms": 30000,
     "cpu_percent": 50
-  },
-  "id": "hyde.github-actions",
-  "description": "GitHub Actions CI/CD integration for automating Jekyll deployments, managing workflows, and monitoring build status",
-  "homepage": "https://github.com/alextheberge/hyde-plugin-github-actions"
+  }
 }

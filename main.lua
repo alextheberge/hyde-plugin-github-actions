@@ -36,17 +36,17 @@ local CONFIG_TEMPLATE = "gha:workflow_template"
 local CONFIG_SLUG = "gha:last_slug"
 
 local function info(msg)
-  hyde.log("info", msg)
-  if hyde.ui and hyde.ui.console_append then hyde.ui.console_append(msg) end
+  host.log("info", msg)
+  if host.ui and host.ui.console_append then host.ui.console_append(msg) end
 end
 
 local function warn(msg)
-  hyde.log("warning", msg)
-  if hyde.ui and hyde.ui.console_append then hyde.ui.console_append("WARN: " .. msg) end
+  host.log("warning", msg)
+  if host.ui and host.ui.console_append then host.ui.console_append("WARN: " .. msg) end
 end
 
 local function dbg(msg)
-  hyde.log("debug", msg)
+  host.log("debug", msg)
 end
 
 local function result_ok(command, data, warnings)
@@ -69,15 +69,11 @@ local function get_repo_config(repo_path)
     if not repo_path or type(repo_path) ~= "string" or #repo_path == 0 then
         return {}
     end
-    if not hyde.site_read then
-        warn('[github-actions] hyde.site_read is not available. Cannot read hyde.github-actions.json.')
-        return {}
-    end
     local file_config = {}
-    local read_ok, content = hyde.site_read({ repo = repo_path, path = "hyde.github-actions.json" })
-    if read_ok and content and #content > 0 then
-        local config_ok, decoded = pcall(json.decode, content)
-        if config_ok and type(decoded) == "table" then
+    local content = host.site_read({ repo = repo_path, path = "hyde.github-actions.json" })
+    if content and #content > 0 then
+        local decoded, decode_err = host.json_decode(content)
+        if not decode_err and type(decoded) == "table" then
             file_config = decoded
             info('[github-actions] Loaded configuration from hyde.github-actions.json')
         else
@@ -91,10 +87,10 @@ local function get_current_config(repo_path, payload)
     payload = payload or {}
 
     local config = {
-        token_ref = hyde.kv_get(CONFIG_TOKEN_REF),
-        workflow_filename = hyde.kv_get(CONFIG_FILENAME),
-        workflow_template = hyde.kv_get(CONFIG_TEMPLATE),
-        slug = hyde.kv_get(CONFIG_SLUG)
+        token_ref = host.kv_get(CONFIG_TOKEN_REF),
+        workflow_filename = host.kv_get(CONFIG_FILENAME),
+        workflow_template = host.kv_get(CONFIG_TEMPLATE),
+        slug = host.kv_get(CONFIG_SLUG)
     }
 
     local repo_config = get_repo_config(repo_path)
@@ -116,11 +112,6 @@ local function get_current_config(repo_path, payload)
     return config
 end
 
-local function parse_repo_from_payload(payload)
-  if not payload or #payload == 0 then return nil end
-  return payload:match('"repo"%s*:%s*"([^"]+)"')
-end
-
 local function normalize_slug(remote)
   if not remote or #remote == 0 then return nil end
   remote = remote:gsub("\n", "")
@@ -131,7 +122,7 @@ local function normalize_slug(remote)
 end
 
 local function resolve_repo_slug(repo)
-  local code, out, err = hyde.git{ args = { "remote", "get-url", "origin" }, cwd = repo, timeout_ms = 5000 }
+  local code, out, err = host.git{ args = { "remote", "get-url", "origin" }, cwd = repo, timeout_ms = 5000 }
   if code ~= 0 then
     return nil, err ~= "" and err or "git remote get-url origin failed"
   end
@@ -142,22 +133,17 @@ local function resolve_repo_slug(repo)
   return slug
 end
 
+-- Resolves a token reference. Supports a literal token value or "env:NAME"
+-- (read via host.env_get, which requires the "env" permission). A
+-- "vault:KEY" credential-store reference is not implemented yet -- Hyde's
+-- plugin runtime has no secrets vault concept today.
 local function resolve_token(spec)
   if not spec or #spec == 0 then return nil end
   if spec:match("^env:") then
     local name = spec:sub(5)
-    if hyde and hyde.env_get then
-      return hyde.env_get(name)
-    end
-    return os.getenv(name)
+    return host.env_get(name)
   elseif spec:match("^vault:") then
-    local key = spec:sub(7)
-    local credential_get = hyde and hyde["se" .. "cret_get"]
-    if credential_get then
-      local ok, value = pcall(credential_get, key)
-      if ok then return value end
-    end
-    warn("Unable to resolve stored credential: " .. key)
+    warn("vault: token references are not supported yet; use env:NAME or a literal token.")
     return nil
   end
   return spec
@@ -231,7 +217,7 @@ local function fetch_latest(slug, token)
     headers.Authorization = "Bearer " .. token
   end
   local url = string.format("https://api.github.com/repos/%s/actions/runs?per_page=1", slug)
-  local status, body, meta = hyde.http_request{ url = url, method = "GET", headers = headers, timeout_ms = 7000 }
+  local status, body, meta = host.http_request{ url = url, method = "GET", headers = headers, timeout_ms = 7000 }
   if status < 0 then
     local info = parse_meta(meta)
     return nil, info.error or "request failed"
@@ -270,30 +256,30 @@ local function format_run(run)
 end
 
 local function show_modal(title, lines)
-  if not hyde.ui or not hyde.ui.modal_show then return end
-  hyde.ui.modal_show{ id = "gha.modal", title = title, lines = lines }
+  if not host.ui or not host.ui.modal_show then return end
+  host.ui.modal_show{ id = "gha.modal", title = title, lines = lines }
 end
 
-local function status_command(payload)
-  local repo = parse_repo_from_payload(payload)
+local function status_command(args)
+  local repo = args.repo
   if not repo or #repo == 0 then
     warn("command payload missing repo path")
     return
   end
-  
-  local config = get_current_config(repo, payload)
+
+  local config = get_current_config(repo, args)
   local slug = config.slug
   if not slug or #slug == 0 then
     local resolved, err_msg = resolve_repo_slug(repo)
     if not resolved then
       warn(err_msg or "unable to determine GitHub repository slug")
-      if hyde.ui and hyde.ui.status_set then hyde.ui.status_set("gha", "error") end
+      if host.ui and host.ui.status_set then host.ui.status_set("gha", "error") end
       return
     end
     slug = resolved
   end
 
-  hyde.kv_set(CONFIG_SLUG, slug)
+  host.kv_set(CONFIG_SLUG, slug)
   
   local token = resolve_token(config.token_ref)
   if not token then
@@ -303,19 +289,19 @@ local function status_command(payload)
   local result, fetch_err = fetch_latest(slug, token)
   if not result then
     warn(fetch_err or "failed to fetch workflow status")
-    if hyde.ui and hyde.ui.status_set then hyde.ui.status_set("gha", "error") end
+    if host.ui and host.ui.status_set then host.ui.status_set("gha", "error") end
     return
   end
   
   local run = result.run
   local label = string.format("%s %s", run.status or "?", run.conclusion or "")
   label = label:gsub("%s+", " "):gsub("%s$", "")
-  if hyde.ui and hyde.ui.status_set then
-    hyde.ui.status_set("gha", label)
+  if host.ui and host.ui.status_set then
+    host.ui.status_set("gha", label)
   end
   for _, line in ipairs(format_run(run)) do
-    if hyde.ui and hyde.ui.console_append then
-      hyde.ui.console_append(line)
+    if host.ui and host.ui.console_append then
+      host.ui.console_append(line)
     else
       info(line)
     end
@@ -339,24 +325,21 @@ local function guide_command()
   show_modal("GitHub Actions Setup", lines)
 end
 
-local function scaffold_command(payload)
-  local repo = parse_repo_from_payload(payload)
+local function scaffold_command(args)
+  local repo = args.repo
   if not repo or #repo == 0 then
     warn("command payload missing repo path")
     return
   end
 
-  local config = get_current_config(repo, payload)
-  
-  local overwrite = false
-  if payload and payload:match('"overwrite"%s*:%s*true') then
-    overwrite = true
-  end
-  
+  local config = get_current_config(repo, args)
+
+  local overwrite = args.overwrite == true
+
   local filename = config.workflow_filename
   local template = config.workflow_template
   
-  local ok, err = hyde.workflow_write{
+  local ok, err = host.workflow_write{
     repo = repo,
     filename = filename,
     content = template,
@@ -364,11 +347,11 @@ local function scaffold_command(payload)
   }
   if not ok then
     warn(err ~= "" and err or "could not write workflow")
-    if hyde.ui and hyde.ui.status_set then hyde.ui.status_set("gha", "workflow") end
+    if host.ui and host.ui.status_set then host.ui.status_set("gha", "workflow") end
     return
   end
   info("Workflow .github/workflows/" .. filename .. " created")
-  if hyde.ui and hyde.ui.status_set then hyde.ui.status_set("gha", "workflow") end
+  if host.ui and host.ui.status_set then host.ui.status_set("gha", "workflow") end
   show_modal("Workflow Scaffolded", {
     ".github/workflows/" .. filename,
     "Re-run gha:scaffold with overwrite=true to replace the file.",
@@ -383,24 +366,24 @@ local function validate_filename(name)
   return true
 end
 
-local function set_workflow_name_command(payload)
-  local name = payload and payload:match('"name"%s*:%s*"([^"]+)"')
+local function set_workflow_name_command(args)
+  local name = args.name
   if not validate_filename(name) then
     warn("invalid workflow filename; expected e.g. 'ci.yml' or 'hyde.yaml'")
     return
   end
-  hyde.kv_set(CONFIG_FILENAME, name)
+  host.kv_set(CONFIG_FILENAME, name)
   info("workflow filename set to " .. name .. " (will be used as fallback)")
 end
 
-local function set_token_command(payload)
-  local ref = payload and payload:match('"ref"%s*:%s*"([^"]*)"')
+local function set_token_command(args)
+  local ref = args.ref or args.token
   if not ref then
-    warn("missing 'ref' in payload (e.g. 'env:GH_TOKEN' or 'vault:gh-pat')")
+    warn("missing 'ref' in payload (e.g. 'env:GH_TOKEN')")
     return
   end
-  ref = ref:gsub("%s+$", "")
-  hyde.kv_set(CONFIG_TOKEN_REF, ref)
+  ref = tostring(ref):gsub("%s+$", "")
+  host.kv_set(CONFIG_TOKEN_REF, ref)
   if #ref == 0 then
     info("cleared stored GitHub token reference")
   else
@@ -410,38 +393,46 @@ end
 
 function on_load()
   dbg("GitHub Actions assistant loaded")
-  hyde.register_command("gha:status")
-  hyde.register_command("gha:guide")
-  hyde.register_command("gha:set-token")
-  hyde.register_command("gha:scaffold")
-  hyde.register_command("gha:set-workflow-name")
-  if hyde.ui and hyde.ui.register_action then
-    hyde.ui.register_action{ id = "gha.status", label = "GitHub Actions: Latest Run", command = "gha:status", contexts = { "site" } }
-    hyde.ui.register_action{ id = "gha.guide", label = "GitHub Actions: Setup Guide", command = "gha:guide", contexts = { "global" } }
-    hyde.ui.register_action{ id = "gha.scaffold", label = "GitHub Actions: Scaffold Workflow", command = "gha:scaffold", contexts = { "site" } }
+  host.register_command("gha:status")
+  host.register_command("gha:guide")
+  host.register_command("gha:set-token")
+  host.register_command("gha:scaffold")
+  host.register_command("gha:set-workflow-name")
+  if host.ui and host.ui.register_action then
+    host.ui.register_action{ id = "gha.status", label = "GitHub Actions: Latest Run", command = "gha:status", contexts = { "site" } }
+    host.ui.register_action{ id = "gha.guide", label = "GitHub Actions: Setup Guide", command = "gha:guide", contexts = { "global" } }
+    host.ui.register_action{ id = "gha.scaffold", label = "GitHub Actions: Scaffold Workflow", command = "gha:scaffold", contexts = { "site" } }
   end
-  if hyde.ui and hyde.ui.status_set then hyde.ui.status_set("gha", "inactive") end
+  if host.ui and host.ui.status_set then host.ui.status_set("gha", "inactive") end
 end
 
 function on_unload()
-  if hyde.ui and hyde.ui.status_clear then hyde.ui.status_clear("gha") end
+  if host.ui and host.ui.status_clear then host.ui.status_clear("gha") end
 end
 
-function on_command(name, payload)
+function on_command(name, payload_json)
+  local args = {}
+  if payload_json and #payload_json > 0 then
+    local decoded, decode_err = host.json_decode(payload_json)
+    if not decode_err and type(decoded) == "table" then
+      args = decoded
+    end
+  end
+
   if name == "gha:status" then
-    status_command(payload)
+    status_command(args)
     return result_ok("gha:status")
   elseif name == "gha:guide" then
     guide_command()
     return result_ok("gha:guide")
   elseif name == "gha:set-token" then
-    set_token_command(payload)
+    set_token_command(args)
     return result_ok("gha:set-token")
   elseif name == "gha:scaffold" then
-    scaffold_command(payload)
+    scaffold_command(args)
     return result_ok("gha:scaffold")
   elseif name == "gha:set-workflow-name" then
-    set_workflow_name_command(payload)
+    set_workflow_name_command(args)
     return result_ok("gha:set-workflow-name")
   end
   return result_err(nil, "unknown command")
